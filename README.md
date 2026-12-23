@@ -29,6 +29,16 @@ Su un dispositivo nuovo: nella schermata iniziale tocca *Ho già dei progressi s
 
 Senza sincronizzazione, per spostare i progressi: *Area genitori → Scarica backup* su un dispositivo, poi *Carica backup da file* sull'altro.
 
+## Promemoria serale
+
+Nell'*Area genitori → 🔔 Promemoria serale* il telefono si iscrive alle notifiche (serve la sincronizzazione attiva). L'iscrizione viene salvata nel repository dei dati, cartella `promemoria/`.
+Ogni sera alle 19, ora italiana, l'azione *Promemoria serale* del repository dei dati legge i progressi: se la lezione del giorno non è ancora fatta, manda la notifica; se è già fatta, anche su un altro dispositivo, non manda niente.
+
+- Funziona su Android con Chrome e sul PC con Chrome o Edge. Su iPhone, da iOS 16.4, solo con l'app aggiunta alla schermata Home.
+- La chiave privata per firmare le notifiche è il secret `VAPID_PRIVATE_KEY` del repository dei dati. La chiave pubblica è in `src/app.js` e nello script dell'azione.
+- Per una prova: nel repository dei dati apri *Actions → Promemoria serale → Run workflow*.
+- GitHub può far partire le azioni programmate con qualche minuto di ritardo.
+
 ## Per chi sviluppa
 
 - `src/content.js` — abilità, regole ed esercizi (la prima opzione è sempre quella giusta)

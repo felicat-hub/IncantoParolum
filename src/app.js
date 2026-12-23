@@ -503,7 +503,7 @@ function renderHome() {
     <button class="btn ${examActive() ? "" : "primary "}big" id="start">${doneToday ? "Un'altra lezione ▶" : "Inizia la missione di oggi ▶"}</button>
     <div class="row"><button class="btn" id="map">🗺️ Mappa</button><button class="btn ghost" id="par">👤 Area genitori</button></div>
   </section>
-  <p class="foot"><span id="sync"></span> · v2.4</p>`;
+  <p class="foot"><span id="sync"></span> · v2.5</p>`;
   $("#start").onclick = startSession; if ($("#exam")) $("#exam").onclick = startExam; $("#shop").onclick = () => renderDen(); if ($("#hatch")) $("#hatch").onclick = renderHatch; $("#map").onclick = renderMap; $("#par").onclick = renderParentGate;
   updateSyncBadge();
 }
@@ -890,6 +890,7 @@ function renderParent() {
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Abilità</th><th>Padronanza</th><th>Accuratezza (tentativi)</th><th>Esercizi visti</th><th>Sfide superate</th><th>Stato</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="muted">La <b>padronanza</b> è una media mobile che dà più peso alle risposte recenti; un'abilità è «conquistata» quando supera l'85% dopo almeno 8 tentativi. Salvataggio: <span id="sync"></span>.</p>
     ${examPanel()}
+    ${IS_STANDALONE ? reminderPanel() : ""}
     ${profilesPanel()}
     <h3>Nome nell'app</h3>
     <div class="row left"><input id="nick" class="inp" maxlength="20" value="${esc(S.name || "")}"><button class="btn" id="nicksave">Salva</button></div>
@@ -904,7 +905,7 @@ function renderParent() {
   $("#back").onclick = boot;
   $("#nicksave").onclick = () => { S.name = $("#nick").value.trim() || S.name; Store.save(); $("#pbox").innerHTML = "<p class='note'>Nome aggiornato ✅</p>"; };
   if (IS_STANDALONE) wireSyncPanel();
-  wireProfilesPanel(); wireExamPanel();
+  wireProfilesPanel(); wireExamPanel(); if (IS_STANDALONE) wireReminderPanel();
   $("#copy").onclick = async () => { try { await navigator.clipboard.writeText(JSON.stringify(S)); $("#pbox").innerHTML = "<p class='note'>Backup copiato negli appunti ✅</p>"; } catch (e) { $("#pbox").innerHTML = `<p class="muted">Copia manualmente:</p><textarea class="inp ta" readonly>${esc(JSON.stringify(S))}</textarea>`; } };
   if ($("#dl")) $("#dl").onclick = () => {
     const blob = new Blob([JSON.stringify(S, null, 1)], { type: "application/json" });
@@ -1410,6 +1411,114 @@ function wireExamPanel() {
   $("#exon").onclick = () => { const d = $("#exd").value; if (!d || d < dayKey()) { $("#exd").focus(); return; } S.exam = { s: $("#exs").value, until: d }; Store.save(); renderParent(); };
   if ($("#exoff")) $("#exoff").onclick = () => { delete S.exam; Store.save(); renderParent(); };
 }
+// ---------------- promemoria serale (notifiche sul telefono) ----------------
+// Il dispositivo si iscrive alle notifiche e salva l'iscrizione nel repository dei dati (cartella
+// promemoria/). Ogni sera alle 19 un'azione programmata di GitHub legge i progressi e, solo se la
+// lezione del giorno non è ancora fatta, manda l'avviso. Nessun server da pagare.
+// La chiave qui sotto è PUBBLICA (identifica chi manda gli avvisi); quella privata sta nei
+// «secrets» del repository dei dati e non entra mai nel codice.
+const VAPID_PUBLIC = "BFte35DCVrWdjM0KCs-ItEvjD7ltrHENUoSKwtfGoxAfxgreHogskP3_ZBLGCTVjLAl7BH4XH_giK_3qY_OBeNs";
+const REM_KEY = "incanto-promemoria-v1";
+const REM_HOUR = "19";
+const Reminder = {
+  supported() { return IS_STANDALONE && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; },
+  isIOS() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); },
+  installed() { return (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true; },
+  rec() { try { return JSON.parse(localStorage.getItem(REM_KEY) || "null"); } catch (e) { return null; } },
+  setRec(r) { try { r ? localStorage.setItem(REM_KEY, JSON.stringify(r)) : localStorage.removeItem(REM_KEY); } catch (e) {} },
+  key() { const b = (VAPID_PUBLIC + "=".repeat((4 - VAPID_PUBLIC.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/"), r = atob(b); return Uint8Array.from(r, c => c.charCodeAt(0)); },
+  async reg() {   // il service worker c'è solo nell'app installata da https
+    return Promise.race([navigator.serviceWorker.ready, new Promise((_, rej) => setTimeout(() => rej({ msg: "l'app non è pronta: chiudila e riaprila" }), 8000))]);
+  },
+  url(path) { const c = Sync.cfg; return `https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/${path}`; },
+  async sha(path) {
+    let r; try { r = await fetch(this.url(path) + "?t=" + Date.now(), { headers: Sync.headers(), cache: "no-store" }); } catch (e) { throw { code: 0 }; }
+    if (r.status === 404) return null;
+    if (!r.ok) throw { code: r.status };
+    return (await r.json()).sha;
+  },
+  async write(path, obj, msg) {
+    const body = { message: msg, content: Sync.b64enc(JSON.stringify(obj, null, 1)) };
+    const sha = await this.sha(path); if (sha) body.sha = sha;
+    let r; try { r = await fetch(this.url(path), { method: "PUT", headers: Object.assign({ "Content-Type": "application/json" }, Sync.headers()), body: JSON.stringify(body) }); } catch (e) { throw { code: 0 }; }
+    if (!r.ok) throw { code: r.status };
+  },
+  async remove(path, msg) {
+    const sha = await this.sha(path); if (!sha) return;
+    let r; try { r = await fetch(this.url(path), { method: "DELETE", headers: Object.assign({ "Content-Type": "application/json" }, Sync.headers()), body: JSON.stringify({ message: msg, sha }) }); } catch (e) { throw { code: 0 }; }
+    if (!r.ok && r.status !== 404) throw { code: r.status };
+  },
+  device() { const u = navigator.userAgent; return /Android/.test(u) ? "Android" : this.isIOS() ? "iPhone/iPad" : /Windows/.test(u) ? "PC Windows" : /Mac/.test(u) ? "Mac" : "altro"; },
+  async save(sub, prev) {
+    const id = Profiles.active, path = prev && prev.profile === id ? prev.path : `promemoria/${id}-${Math.random().toString(36).slice(2, 8)}.json`;
+    await this.write(path, { profilo: S.name || "", file: Profiles.file(id), ora: REM_HOUR + ":00", dispositivo: this.device(), attivato: dayKey(), iscrizione: sub.toJSON() },
+      `Promemoria serale attivato per ${S.name || id} (${this.device()})`);
+    if (prev && prev.path !== path) { try { await this.remove(prev.path, "Promemoria spostato su un altro giocatore"); } catch (e) {} }
+    const rec = { path, profile: id, name: S.name || "", endpoint: sub.endpoint, on: dayKey() };
+    this.setRec(rec); return rec;
+  },
+  async enable() {
+    // il permesso va chiesto subito, mentre il tocco sul pulsante è ancora «fresco»
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") throw { msg: perm === "denied" ? "le notifiche sono bloccate: vanno riattivate dalle impostazioni del telefono" : "non hai dato il permesso alle notifiche" };
+    const reg = await this.reg();
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: this.key() });
+    const rec = await this.save(sub, this.rec());
+    try { await reg.showNotification("Promemoria attivi ✅", { body: `Alle ${REM_HOUR}, se la lezione del giorno non è ancora fatta, arriverà un avviso come questo.`, icon: "icons/icon-192.png", badge: "icons/icon-192.png", tag: "promemoria" }); } catch (e) {}
+    return rec;
+  },
+  async disable() {
+    const rec = this.rec();
+    try { const reg = await this.reg(); const sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) {}
+    if (rec && Sync.on()) await this.remove(rec.path, "Promemoria serale disattivato");
+    this.setRec(null);
+  },
+  // all'avvio: se il telefono ha cambiato l'iscrizione (succede di rado), aggiorna il file in rete
+  async check() {
+    const rec = this.rec();
+    if (!rec || !this.supported() || !Sync.on() || Notification.permission !== "granted") return;
+    const reg = await this.reg();
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && sub.endpoint === rec.endpoint) return;
+    if (Profiles.active !== rec.profile) return;   // si aggiorna quando gioca il profilo giusto
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: this.key() });
+    await this.save(sub, rec);
+  },
+};
+function reminderPanel() {
+  const rec = Reminder.rec(), who = esc(S.name || "questo profilo");
+  let body;
+  if (!Reminder.supported()) body = Reminder.isIOS() && !Reminder.installed()
+    ? `<p class="note">Su iPhone i promemoria funzionano solo con l'app aggiunta alla schermata Home (tasto Condividi → <i>Aggiungi alla schermata Home</i>) e aperta da lì.</p>`
+    : `<p class="note">Questo browser non può ricevere notifiche. Su Android usa Chrome con l'app installata.</p>`;
+  else if (!Sync.on()) body = `<p class="note">Prima collega la <b>sincronizzazione</b> (più sotto): i promemoria la usano per sapere se la lezione è già stata fatta, anche su un altro dispositivo.</p>`;
+  else if (Notification.permission === "denied") body = `<p class="note bad">Le notifiche sono bloccate per questa app. Riattivale dalle impostazioni del telefono (Notifiche → Incanto Parolum, oppure Chrome), poi torna qui.</p>`;
+  else if (rec && rec.profile === Profiles.active) body = `<p class="note">Attivi su questo dispositivo per <b>${who}</b> ✅</p><div class="row left"><button class="btn" id="remtest" type="button">Prova la notifica</button><button class="btn ghost" id="remoff" type="button">Disattiva</button></div>`;
+  else if (rec) body = `<p class="note">Su questo dispositivo i promemoria sono attivi per <b>${esc(rec.name || "un altro giocatore")}</b>.</p><div class="row left"><button class="btn primary" id="remon" type="button">Spostali su ${who}</button><button class="btn ghost" id="remoff" type="button">Disattiva</button></div>`;
+  else body = `<div class="row left"><button class="btn primary" id="remon" type="button">🔔 Attiva i promemoria</button></div>`;
+  return `<h3>🔔 Promemoria serale</h3>
+    <p class="muted">Alle ${REM_HOUR}, se ${who} non ha ancora fatto la lezione del giorno, arriva una notifica su questo dispositivo. Se l'ha già fatta, anche su un altro dispositivo, non arriva niente.</p>
+    ${body}<p class="muted" id="remst"></p>`;
+}
+function wireReminderPanel() {
+  const st = m => { const e = $("#remst"); if (e) e.innerHTML = m; };
+  const why = e => e && e.msg ? e.msg : e && e.code !== undefined ? Sync.explain(e.code) : (e && e.message) || "errore sconosciuto";
+  if ($("#remon")) $("#remon").onclick = async () => {
+    st("Attivo i promemoria…");
+    try { await Reminder.enable(); renderParent(); $("#remst").innerHTML = "✅ Fatto! Dovrebbe essere appena arrivata una notifica di conferma."; }
+    catch (e) { st("⚠️ Non sono riuscito ad attivarli: " + esc(why(e)) + "."); }
+  };
+  if ($("#remoff")) $("#remoff").onclick = async () => {
+    st("Disattivo…");
+    try { await Reminder.disable(); renderParent(); $("#remst").innerHTML = "Promemoria disattivati su questo dispositivo."; }
+    catch (e) { st("⚠️ " + esc(why(e)) + "."); }
+  };
+  if ($("#remtest")) $("#remtest").onclick = async () => {
+    try { const reg = await Reminder.reg(); await reg.showNotification("Prova riuscita 🔔", { body: "Le notifiche arrivano su questo dispositivo.", icon: "icons/icon-192.png", badge: "icons/icon-192.png", tag: "promemoria" }); st("Inviata: se non la vedi, controlla le impostazioni delle notifiche del telefono."); }
+    catch (e) { st("⚠️ " + esc(why(e)) + "."); }
+  };
+}
 function profilesPanel() {
   const rows = Profiles.reg.list.map(e => `<tr><td><b>${esc(e.name || "—")}</b>${e.id === Profiles.active ? " <small>(attivo)</small>" : ""}</td><td>${esc(gradeLabel(e.grade))}</td><td>${e.lock ? "🔒 sì" : "no"}</td>
     <td>${e.id === Profiles.active ? "" : `<button class="btn small" data-act="use" data-id="${esc(e.id)}" type="button">Apri</button> <button class="btn small warn" data-act="del" data-id="${esc(e.id)}" type="button">Togli</button>`}</td></tr>`).join("");
@@ -1478,6 +1587,7 @@ const onLabRemote = remote => { S = normalize(remote); applyGrade(S.grade); Stor
 function syncAfterLoad() {
   if (!(IS_STANDALONE && Sync.load())) return;
   Sync.pull().then(changed => { if (changed) applyGrade(S.grade); if (changed && !SESS && !WHO_OPEN) boot(); })
+    .then(() => Reminder.check().catch(() => {}))
     .then(() => Sync.discover()).then(added => { if (added && !SESS && Profiles.many() && !WHO_OPEN && !PARENT_OPEN()) renderWho(); });
 }
 (function init() {
