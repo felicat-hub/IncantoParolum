@@ -1,7 +1,7 @@
 // Incanto Parolum — service worker: l'app funziona anche senza internet.
 // Cambiare VERSION a ogni aggiornamento, così i dispositivi scaricano la nuova versione.
-const VERSION = "incanto-v2.5.0";
-const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png", "./icons/favicon-32.png"];
+const VERSION = "incanto-v2.5.1";
+const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png", "./icons/favicon-32.png", "./icons/badge-96.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
@@ -31,7 +31,7 @@ self.addEventListener("fetch", e => {
 self.addEventListener("push", e => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch (_) { d = { body: e.data ? e.data.text() : "" }; }
   e.waitUntil(self.registration.showNotification(d.title || "Incanto Parolum", {
-    body: d.body || "La lezione di oggi ti aspetta!", icon: "icons/icon-192.png", badge: "icons/icon-192.png",
+    body: d.body || "La lezione di oggi ti aspetta!", icon: "icons/icon-192.png", badge: "icons/badge-96.png",
     tag: d.tag || "promemoria", renotify: true, data: { url: d.url || "./" }
   }));
 });
