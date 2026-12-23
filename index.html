@@ -2409,7 +2409,7 @@ function renderHome() {
     <button class="btn ${examActive() ? "" : "primary "}big" id="start">${doneToday ? "Un'altra lezione ▶" : "Inizia la missione di oggi ▶"}</button>
     <div class="row"><button class="btn" id="map">🗺️ Mappa</button><button class="btn ghost" id="par">👤 Area genitori</button></div>
   </section>
-  <p class="foot"><span id="sync"></span> · v2.5</p>`;
+  <p class="foot"><span id="sync"></span> · v2.5.1</p>`;
   $("#start").onclick = startSession; if ($("#exam")) $("#exam").onclick = startExam; $("#shop").onclick = () => renderDen(); if ($("#hatch")) $("#hatch").onclick = renderHatch; $("#map").onclick = renderMap; $("#par").onclick = renderParentGate;
   updateSyncBadge();
 }
@@ -3371,7 +3371,7 @@ const Reminder = {
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: this.key() });
     const rec = await this.save(sub, this.rec());
-    try { await reg.showNotification("Promemoria attivi ✅", { body: `Alle ${REM_HOUR}, se la lezione del giorno non è ancora fatta, arriverà un avviso come questo.`, icon: "icons/icon-192.png", badge: "icons/icon-192.png", tag: "promemoria" }); } catch (e) {}
+    try { await reg.showNotification("Promemoria attivi ✅", { body: `Alle ${REM_HOUR}, se la lezione del giorno non è ancora fatta, arriverà un avviso come questo.`, icon: "icons/icon-192.png", badge: "icons/badge-96.png", tag: "promemoria" }); } catch (e) {}
     return rec;
   },
   async disable() {
@@ -3421,7 +3421,7 @@ function wireReminderPanel() {
     catch (e) { st("⚠️ " + esc(why(e)) + "."); }
   };
   if ($("#remtest")) $("#remtest").onclick = async () => {
-    try { const reg = await Reminder.reg(); await reg.showNotification("Prova riuscita 🔔", { body: "Le notifiche arrivano su questo dispositivo.", icon: "icons/icon-192.png", badge: "icons/icon-192.png", tag: "promemoria" }); st("Inviata: se non la vedi, controlla le impostazioni delle notifiche del telefono."); }
+    try { const reg = await Reminder.reg(); await reg.showNotification("Prova riuscita 🔔", { body: "Le notifiche arrivano su questo dispositivo.", icon: "icons/icon-192.png", badge: "icons/badge-96.png", tag: "promemoria" }); st("Inviata: se non la vedi, controlla le impostazioni delle notifiche del telefono."); }
     catch (e) { st("⚠️ " + esc(why(e)) + "."); }
   };
 }
